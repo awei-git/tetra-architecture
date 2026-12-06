@@ -1,0 +1,13 @@
+# 23:15 UTC = 18:15 EST / 19:15 EDT: after the US close. pipeline.sh
+# picks the weekday or the weekend stage list by the New York date. Persistent: a missed run
+# happens at next boot.
+[Unit]
+Description=Daily Tetra pipeline (workbench)
+
+[Timer]
+OnCalendar=*-*-* 23:15:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

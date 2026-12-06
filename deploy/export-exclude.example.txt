@@ -1,0 +1,10 @@
+# Paths left out of the server export (export_tree.py), one per line. Copy to
+# export-exclude.txt and adapt; export_tree.py falls back to this example when that file is absent.
+# A trailing / excludes a directory; anything else is an exact file path. # starts a comment.
+# Typical entries: client apps, tests, design and planning notes, local scheduler config.
+tests/
+docs/
+mobile/
+config/local-scheduler/
+PLAN.md
+TODO.md

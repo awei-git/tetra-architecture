@@ -1,0 +1,12 @@
+# 01:35 UTC = 20:35 EST / 21:35 EDT: always after close + 4 h, the earliest the prices job
+# writes a session (the prices collector). Persistent: a missed day runs at next boot.
+[Unit]
+Description=Daily Tetra pit forward collection
+
+[Timer]
+OnCalendar=*-*-* 01:35:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

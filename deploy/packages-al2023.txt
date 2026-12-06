@@ -1,0 +1,29 @@
+# OS packages for Amazon Linux 2023 (dnf). bootstrap.sh installs every non-comment line.
+# Python venv: requirements.txt needs >= 3.11 (openbb caps below 3.14).
+# No `curl`: AL2023 ships curl-minimal (provides /usr/bin/curl), which conflicts with the full
+# curl package, so dnf aborts the whole transaction. lib.sh/pipeline.sh/selfcheck.sh only make
+# plain HTTP(S) requests, which curl-minimal covers.
+# Names checked against the AL2023 aarch64 core repo metadata (2026-11-25), not yet on a VM.
+python3.11
+python3.11-pip
+python3.11-devel
+gcc
+gcc-c++
+make
+git
+tar
+xz
+# local Postgres (bootstrap creates the role and the database)
+postgresql16
+postgresql16-server
+postgresql16-contrib
+libpq-devel
+# weasyprint (report PDF)
+pango
+cairo
+gdk-pixbuf2
+libffi-devel
+shared-mime-info
+# fonts for the PDF report
+google-noto-sans-fonts
+google-noto-sans-cjk-sc-fonts

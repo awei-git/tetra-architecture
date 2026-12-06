@@ -1,0 +1,405 @@
+{
+ "tables": {
+  "consensus_snapshot": [
+   {
+    "forecast": "0.25",
+    "frozen_at": "2026-11-16T01:31:00+00:00",
+    "provider": "clevelandfed_nowcast",
+    "received_at": "2026-11-16T01:31:00+00:00",
+    "release_id": 1,
+    "series_id": "CPI_MOM_PCT"
+   }
+  ],
+  "corp_action": [
+   {
+    "action_type": "cash_dividend",
+    "backfilled": false,
+    "cash_amount": "0.5",
+    "ex_date": "2026-11-03",
+    "fetched_at": "2026-11-05T02:00:00+00:00",
+    "market_available_at": "2026-11-05T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "processed_at": "2026-11-05T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha",
+    "split_ratio": null,
+    "symbol": "SPY",
+    "values_sha256": "2bd578af4b33747722ec94d03d2345ed960f07e62bc4c05155630581156424cf",
+    "version_scope": "observed_chain"
+   }
+  ],
+  "corp_action_coverage": [
+   {
+    "backfilled": false,
+    "covers_from": "2026-11-02",
+    "covers_to": "2026-11-04",
+    "fetched_at": "2026-11-05T02:00:00+00:00",
+    "market_available_at": "2026-11-05T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "processed_at": "2026-11-05T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha",
+    "symbol": "SPY",
+    "version_scope": "observed_chain"
+   },
+   {
+    "backfilled": false,
+    "covers_from": "2026-11-02",
+    "covers_to": "2026-11-05",
+    "fetched_at": "2026-11-06T02:00:00+00:00",
+    "market_available_at": "2026-11-06T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "processed_at": "2026-11-06T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha2",
+    "symbol": "SPY",
+    "version_scope": "observed_chain"
+   }
+  ],
+  "forward_fetch_run": [
+   {
+    "finished_at": "2026-11-05T02:00:10+00:00",
+    "job": "prices_daily_yahoo",
+    "payload": {
+     "failures": {},
+     "rows_sha256": "f293050db2bbf26e148ed136ba10f9ad9536913b27022ccd67548ba3bafc0e1f",
+     "rows_v2": {
+      "digest": "v2:28ac10d6cad41c9be36a2b687b61d9cd90629e8c7d8dc648efc3ff0f678a025b",
+      "rows": {
+       "corp_action": 1,
+       "corp_action_coverage": 1,
+       "price_daily": 3
+      }
+     }
+    },
+    "prev_hash": null,
+    "row_hash": "cac73a6625675e8332910326d0394ea8017ef7d0af893e48cd96cc94149303a4",
+    "run_id": 1,
+    "started_at": "2026-11-05T01:59:55+00:00"
+   },
+   {
+    "finished_at": "2026-11-06T02:00:10+00:00",
+    "job": "prices_daily_yahoo",
+    "payload": {
+     "failures": {},
+     "rows_sha256": "269e8bf2f658320ee7acfb22367cc63d26296d0a99659ab08e4a08d8d7ebad5e",
+     "rows_v2": {
+      "digest": "v2:ecca45cd1dc2298b83d559dd7ebc06e15f8c29ecba07c02f1cb0dcebb9bcd112",
+      "rows": {
+       "corp_action": 0,
+       "corp_action_coverage": 1,
+       "price_daily": 2
+      }
+     }
+    },
+    "prev_hash": "cac73a6625675e8332910326d0394ea8017ef7d0af893e48cd96cc94149303a4",
+    "row_hash": "36e8055a84dcece26cf3e2dad07994dab718160ae6a3a34db50d4f3a9058ad0a",
+    "run_id": 2,
+    "started_at": "2026-11-06T01:59:55+00:00"
+   },
+   {
+    "finished_at": "2026-11-16T01:30:05+00:00",
+    "job": "macro_fred_fomc",
+    "payload": {
+     "failures": {},
+     "rows_v2": {
+      "digest": "v2:ed325f8a463a6fc0c8e4c888ea996d6c2006fea123f020b31e220230408e7062",
+      "rows": {
+       "release_schedule_version": 2,
+       "release_value": 2
+      }
+     }
+    },
+    "prev_hash": "36e8055a84dcece26cf3e2dad07994dab718160ae6a3a34db50d4f3a9058ad0a",
+    "row_hash": "bea7c50137aa4cbe6807e82c7f441780af98d95bb0c9f36a85b1d4c2fc9d0d05",
+    "run_id": 3,
+    "started_at": "2026-11-16T01:29:57+00:00"
+   },
+   {
+    "finished_at": "2026-11-16T01:31:01+00:00",
+    "job": "nowcast_clevelandfed",
+    "payload": {
+     "failures": {},
+     "rows_v2": {
+      "digest": "v2:5c529067e4940fd7c3f7b8c376f59aaebc1ce980137f0025756abe6fefab31bc",
+      "rows": {
+       "consensus_snapshot": 1
+      }
+     }
+    },
+    "prev_hash": "bea7c50137aa4cbe6807e82c7f441780af98d95bb0c9f36a85b1d4c2fc9d0d05",
+    "row_hash": "4ac8ea693793175883088c1ca32356fc1373d77564829e1db985c7ee2e9b5b86",
+    "run_id": 4,
+    "started_at": "2026-11-16T01:30:59+00:00"
+   },
+   {
+    "finished_at": "2026-11-17T01:30:05+00:00",
+    "job": "macro_fred_fomc",
+    "payload": {
+     "failures": {},
+     "rows_v2": {
+      "digest": "v2:7fa858f83793ae539f40dcd3b0dcf00700339593c4e839d783cc2324a479b645",
+      "rows": {
+       "release_schedule_version": 1,
+       "release_value": 1
+      }
+     }
+    },
+    "prev_hash": "4ac8ea693793175883088c1ca32356fc1373d77564829e1db985c7ee2e9b5b86",
+    "row_hash": "8e23194c35d09177c95872921b580c7d37fdfe081fea6cb824d3bdd95f9586f8",
+    "run_id": 5,
+    "started_at": "2026-11-17T01:29:57+00:00"
+   },
+   {
+    "finished_at": "2026-11-17T01:31:01+00:00",
+    "job": "nowcast_clevelandfed",
+    "payload": {
+     "failures": {
+      "nowcast_month": "HTTP 503"
+     },
+     "inserted": {}
+    },
+    "prev_hash": "8e23194c35d09177c95872921b580c7d37fdfe081fea6cb824d3bdd95f9586f8",
+    "row_hash": "e9cfca2e5def09fe8af42a7a29d2710bbc192575a5c4d203c9455fe003be42a3",
+    "run_id": 6,
+    "started_at": "2026-11-17T01:31:00+00:00"
+   }
+  ],
+  "price_daily": [
+   {
+    "adj_close": "90",
+    "backfilled": false,
+    "close": "100",
+    "fetched_at": "2026-11-05T02:00:00+00:00",
+    "high": "101",
+    "low": "99",
+    "market_available_at": "2026-11-05T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "open": "100",
+    "processed_at": "2026-11-05T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha",
+    "symbol": "SPY",
+    "trade_date": "2026-11-02",
+    "values_sha256": "4156b6fde473bf8d79da1407c0f79a0d2e6f0c029d96f1d2fe9d083ee5bb51e7",
+    "version_scope": "observed_chain",
+    "volume": 1000
+   },
+   {
+    "adj_close": "90.9",
+    "backfilled": false,
+    "close": "101",
+    "fetched_at": "2026-11-05T02:00:00+00:00",
+    "high": "102",
+    "low": "100",
+    "market_available_at": "2026-11-05T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "open": "101",
+    "processed_at": "2026-11-05T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha",
+    "symbol": "SPY",
+    "trade_date": "2026-11-03",
+    "values_sha256": "432eee1643ae5e96ecf277ff9431d2e583bd9fe2f17ee28dafc684224fa45fa7",
+    "version_scope": "observed_chain",
+    "volume": 1000
+   },
+   {
+    "adj_close": "91.8",
+    "backfilled": false,
+    "close": "102",
+    "fetched_at": "2026-11-05T02:00:00+00:00",
+    "high": "103",
+    "low": "101",
+    "market_available_at": "2026-11-05T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "open": "102",
+    "processed_at": "2026-11-05T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha",
+    "symbol": "SPY",
+    "trade_date": "2026-11-04",
+    "values_sha256": "824bbd2a1c46530ae72d8b4f4bb6e6d258809356bc814813e367379f7c58e3cf",
+    "version_scope": "observed_chain",
+    "volume": 1000
+   },
+   {
+    "adj_close": "91.125",
+    "backfilled": false,
+    "close": "101.25",
+    "fetched_at": "2026-11-06T02:00:00+00:00",
+    "high": "102.25",
+    "low": "100.25",
+    "market_available_at": "2026-11-06T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "open": "101.25",
+    "processed_at": "2026-11-06T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha2",
+    "symbol": "SPY",
+    "trade_date": "2026-11-03",
+    "values_sha256": "f00071a392bb67f40305b74a11f9be8f7ced4c39e4376cb61f9b7ecfa2380d74",
+    "version_scope": "observed_chain",
+    "volume": 1000
+   },
+   {
+    "adj_close": "92.7",
+    "backfilled": false,
+    "close": "103",
+    "fetched_at": "2026-11-06T02:00:00+00:00",
+    "high": "104",
+    "low": "102",
+    "market_available_at": "2026-11-06T02:00:00+00:00",
+    "market_available_basis": "evidence:fetched",
+    "market_available_quality": "upper_bound",
+    "open": "103",
+    "processed_at": "2026-11-06T02:00:00+00:00",
+    "provider": "yahoo",
+    "raw_sha256": "ysha2",
+    "symbol": "SPY",
+    "trade_date": "2026-11-05",
+    "values_sha256": "cd25101ad9f33396e7109d64e73a903573451b0a2cae1b0464b9092519319812",
+    "version_scope": "observed_chain",
+    "volume": 1000
+   }
+  ],
+  "release": [
+   {
+    "event_code": "US_CPI",
+    "reference_period": "2026-11-01",
+    "release_id": 1
+   },
+   {
+    "event_code": "FOMC_STATEMENT",
+    "reference_period": "2027-01-27",
+    "release_id": 2
+   },
+   {
+    "event_code": "US_NFP",
+    "reference_period": "2026-09-01",
+    "release_id": 3
+   },
+   {
+    "event_code": "US_NFP",
+    "reference_period": "2026-10-01",
+    "release_id": 4
+   }
+  ],
+  "release_schedule_version": [
+   {
+    "backfilled": false,
+    "evidence_sha256": "rd-1116",
+    "evidence_url": "https://api.stlouisfed.org/fred/release/dates?release_id=10",
+    "processed_at": "2026-11-16T01:30:02+00:00",
+    "public_from": "2026-11-16T01:30:00+00:00",
+    "public_from_quality": "upper_bound",
+    "received_at": "2026-11-16T01:30:00+00:00",
+    "release_id": 1,
+    "released_at": null,
+    "schedule_version_id": 1,
+    "scheduled_at": "2026-12-10T13:30:00+00:00",
+    "status": "scheduled",
+    "supersedes": null,
+    "vendor_available_at": null
+   },
+   {
+    "backfilled": false,
+    "evidence_sha256": "rd-1116",
+    "evidence_url": "https://api.stlouisfed.org/fred/release/dates?release_id=10",
+    "processed_at": "2026-11-16T01:30:02+00:00",
+    "public_from": "2026-11-16T01:30:00+00:00",
+    "public_from_quality": "upper_bound",
+    "received_at": "2026-11-16T01:30:00+00:00",
+    "release_id": 2,
+    "released_at": null,
+    "schedule_version_id": 2,
+    "scheduled_at": null,
+    "status": "cancelled",
+    "supersedes": null,
+    "vendor_available_at": null
+   },
+   {
+    "backfilled": false,
+    "evidence_sha256": "rd-1117",
+    "evidence_url": "https://api.stlouisfed.org/fred/release/dates?release_id=10",
+    "processed_at": "2026-11-17T01:30:02+00:00",
+    "public_from": "2026-11-17T01:30:00+00:00",
+    "public_from_quality": "upper_bound",
+    "received_at": "2026-11-17T01:30:00+00:00",
+    "release_id": 1,
+    "released_at": null,
+    "schedule_version_id": 3,
+    "scheduled_at": "2026-12-11T13:30:00+00:00",
+    "status": "delayed",
+    "supersedes": 1,
+    "vendor_available_at": null
+   }
+  ],
+  "release_value": [
+   {
+    "backfilled": false,
+    "evidence_sha256": "alfred-1116",
+    "evidence_url": "https://api.stlouisfed.org/fred/release/dates?release_id=10",
+    "market_available_at": "2026-11-16T01:30:00+00:00",
+    "market_available_quality": "upper_bound",
+    "print_kind": "revision",
+    "processed_at": "2026-11-16T01:30:02+00:00",
+    "published_in_release_id": 4,
+    "received_at": "2026-11-16T01:30:00+00:00",
+    "release_id": 3,
+    "seq_in_vintage": 1,
+    "series_id": "PAYEMS",
+    "supersedes": null,
+    "value": "150000",
+    "value_version_id": 1,
+    "vendor_available_at": null,
+    "vintage_date": "2026-11-06"
+   },
+   {
+    "backfilled": false,
+    "evidence_sha256": "alfred-1116",
+    "evidence_url": "https://api.stlouisfed.org/fred/release/dates?release_id=10",
+    "market_available_at": "2026-11-16T01:30:00+00:00",
+    "market_available_quality": "upper_bound",
+    "print_kind": "first_print",
+    "processed_at": "2026-11-16T01:30:02+00:00",
+    "published_in_release_id": 4,
+    "received_at": "2026-11-16T01:30:00+00:00",
+    "release_id": 4,
+    "seq_in_vintage": 1,
+    "series_id": "PAYEMS",
+    "supersedes": null,
+    "value": "150120",
+    "value_version_id": 2,
+    "vendor_available_at": null,
+    "vintage_date": "2026-11-06"
+   },
+   {
+    "backfilled": false,
+    "evidence_sha256": "alfred-1117",
+    "evidence_url": "https://api.stlouisfed.org/fred/release/dates?release_id=10",
+    "market_available_at": "2026-11-17T01:30:00+00:00",
+    "market_available_quality": "upper_bound",
+    "print_kind": "correction",
+    "processed_at": "2026-11-17T01:30:02+00:00",
+    "published_in_release_id": 4,
+    "received_at": "2026-11-17T01:30:00+00:00",
+    "release_id": 4,
+    "seq_in_vintage": 2,
+    "series_id": "PAYEMS",
+    "supersedes": 2,
+    "value": "150150",
+    "value_version_id": 3,
+    "vendor_available_at": null,
+    "vintage_date": "2026-11-06"
+   }
+  ]
+ }
+}

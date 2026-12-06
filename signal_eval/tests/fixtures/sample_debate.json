@@ -1,0 +1,302 @@
+{
+ "round1": {
+  "macro": {
+   "regime_view": "late cycle: curve re-steepening while credit spreads stay tight",
+   "conviction_level": "medium",
+   "trades": [
+    {
+     "symbol": "TLT",
+     "direction": "long",
+     "confidence": "medium",
+     "thesis": "synthetic: 10y yield 60bp above its 1y average",
+     "risk": "hot inflation print",
+     "time_horizon": "months",
+     "target_return": "6%"
+    },
+    {
+     "symbol": "HYG",
+     "direction": "short",
+     "confidence": "low",
+     "thesis": "synthetic: HY spread at the 10th percentile of its 5y range",
+     "risk": "spreads stay tight",
+     "time_horizon": "weeks",
+     "target_return": "3%"
+    },
+    {
+     "symbol": "GLD",
+     "direction": "long",
+     "confidence": "medium",
+     "thesis": "synthetic: real yields falling for 6 weeks",
+     "risk": "dollar rally",
+     "time_horizon": "months",
+     "target_return": "5%"
+    },
+    {
+     "symbol": "UUP",
+     "direction": "short",
+     "confidence": "low",
+     "thesis": "synthetic: rate differential narrowing",
+     "risk": "flight to safety",
+     "time_horizon": "weeks",
+     "target_return": "2%"
+    },
+    {
+     "symbol": "XLU",
+     "direction": "long",
+     "confidence": "high",
+     "thesis": "synthetic: defensive tilt in late cycle",
+     "risk": "rates spike",
+     "time_horizon": "weeks",
+     "target_return": "4%"
+    }
+   ],
+   "portfolio_concern": "",
+   "blind_spot": "positioning data"
+  },
+  "micro": {
+   "regime_view": "earnings breadth narrowing",
+   "conviction_level": "medium",
+   "trades": [
+    {
+     "symbol": "XLI",
+     "direction": "long",
+     "confidence": "medium",
+     "thesis": "synthetic: 7 of 10 large industrials beat by more than 5%",
+     "risk": "order slowdown",
+     "time_horizon": "weeks",
+     "target_return": "4%"
+    },
+    {
+     "symbol": "XLY",
+     "direction": "short",
+     "confidence": "low",
+     "thesis": "synthetic: downward revisions from 4 analysts in 30 days",
+     "risk": "consumer resilience",
+     "time_horizon": "weeks",
+     "target_return": "3%"
+    },
+    {
+     "symbol": "XLV",
+     "direction": "long",
+     "confidence": "high",
+     "thesis": "synthetic: two insider buy clusters this month",
+     "risk": "policy headlines",
+     "time_horizon": "months",
+     "target_return": "6%"
+    },
+    {
+     "symbol": "XLK",
+     "direction": "long",
+     "confidence": "medium",
+     "thesis": "synthetic: revenue beats in 3 straight quarters",
+     "risk": "valuation",
+     "time_horizon": "days",
+     "target_return": "2%"
+    },
+    {
+     "symbol": "XLE",
+     "direction": "short",
+     "confidence": "low",
+     "thesis": "synthetic: estimate cuts after a weak quarter",
+     "risk": "supply shock",
+     "time_horizon": "weeks",
+     "target_return": "3%"
+    },
+    {
+     "symbol": "XLB",
+     "direction": "avoid",
+     "confidence": "low",
+     "thesis": "synthetic: no edge",
+     "risk": "",
+     "time_horizon": "weeks",
+     "target_return": "0%"
+    }
+   ],
+   "portfolio_concern": "",
+   "blind_spot": "macro regime"
+  },
+  "crowd": {
+   "regime_view": "sentiment cooling from euphoric levels",
+   "conviction_level": "low",
+   "trades": [
+    {
+     "symbol": "IWM",
+     "direction": "short",
+     "confidence": "medium",
+     "thesis": "synthetic: narrative volume on small caps up 3x in 2 weeks",
+     "risk": "short squeeze",
+     "time_horizon": "days",
+     "target_return": "3%"
+    },
+    {
+     "symbol": "EEM",
+     "direction": "long",
+     "confidence": "low",
+     "thesis": "synthetic: prediction market odds of a rate cut rose to 60%",
+     "risk": "dollar strength",
+     "time_horizon": "weeks",
+     "target_return": "4%"
+    },
+    {
+     "symbol": "XLF",
+     "direction": "long",
+     "confidence": "medium",
+     "thesis": "synthetic: sentiment divergence from price",
+     "risk": "credit event",
+     "time_horizon": "weeks",
+     "target_return": "3%"
+    },
+    {
+     "symbol": "QQQ",
+     "direction": "short",
+     "confidence": "low",
+     "thesis": "synthetic: crowded long positioning",
+     "risk": "momentum continues",
+     "time_horizon": "days",
+     "target_return": "2%"
+    },
+    {
+     "symbol": "DIA",
+     "direction": "long",
+     "confidence": "medium",
+     "thesis": "synthetic: rotation narrative gaining share",
+     "risk": "narrative fades",
+     "time_horizon": "months",
+     "target_return": "4%"
+    }
+   ],
+   "portfolio_concern": "",
+   "blind_spot": "fundamentals"
+  }
+ },
+ "round2": {
+  "macro": {
+   "agreements": [],
+   "disagreements": [],
+   "conviction_changes": [],
+   "revised_top3": []
+  },
+  "micro": {
+   "agreements": [],
+   "disagreements": [],
+   "conviction_changes": [],
+   "revised_top3": []
+  },
+  "crowd": {
+   "agreements": [],
+   "disagreements": [],
+   "conviction_changes": [],
+   "revised_top3": []
+  }
+ },
+ "synthesis": {
+  "regime_consensus": "late cycle with narrowing breadth",
+  "trade_plans": [
+   {
+    "id": "T1",
+    "title": "rotate from defensives into industrials",
+    "confidence": 0.6,
+    "time_horizon": "weeks",
+    "supporting_analysts": [
+     "micro",
+     "crowd"
+    ],
+    "combined_thesis": "synthetic: beats concentrated in industrials while defensives are bid",
+    "sell_leg": {
+     "symbol": "XLU/XLP",
+     "action": "reduce",
+     "size": "equal weight",
+     "entry_method": "limit"
+    },
+    "buy_leg": {
+     "symbol": "XLI",
+     "size": "equal weight",
+     "entry_method": "scale in over 3 days",
+     "entry_trigger": "immediate",
+     "rationale": "earnings breadth"
+    },
+    "hedge": {
+     "instrument": "none",
+     "details": "none",
+     "cost": null,
+     "purpose": ""
+    },
+    "risk_management": {
+     "stop_loss": "XLI closes 5% below entry",
+     "target": "re-evaluate after the next ISM print",
+     "max_loss": "5%",
+     "what_invalidates": "ISM new orders below 48"
+    },
+    "risk": "growth scare"
+   },
+   {
+    "id": "T2",
+    "title": "high-yield downside protection",
+    "confidence": 0.4,
+    "time_horizon": "weeks",
+    "supporting_analysts": [
+     "macro"
+    ],
+    "combined_thesis": "synthetic: spreads near cycle tights",
+    "sell_leg": {
+     "symbol": null,
+     "action": "trim",
+     "size": "",
+     "entry_method": "market"
+    },
+    "buy_leg": {
+     "symbol": "HYG",
+     "size": "small",
+     "entry_method": "limit",
+     "entry_trigger": "immediate",
+     "rationale": "expressed through puts"
+    },
+    "hedge": {
+     "instrument": "put spread",
+     "details": "synthetic: one-month put spread",
+     "cost": "small",
+     "purpose": "spread widening"
+    },
+    "risk_management": {
+     "stop_loss": "premium spent",
+     "target": "spread +100bp",
+     "max_loss": "premium",
+     "what_invalidates": "spreads tighten further"
+    },
+    "risk": "carry bleed"
+   }
+  ],
+  "key_conflicts": [
+   {
+    "topic": "duration",
+    "bull_case": "growth slowing",
+    "bear_case": "sticky inflation",
+    "resolution_data": "next CPI print"
+   }
+  ],
+  "risk_warnings": [
+   "synthetic warning"
+  ],
+  "weekly_watchlist": [
+   {
+    "symbol": "TLT",
+    "watch_for": "10y yield below its 50-day average",
+    "if_triggered": "add to the duration call"
+   }
+  ]
+ },
+ "llm_stats": {
+  "provider_a": {
+   "model": "model-a",
+   "calls": 3
+  },
+  "provider_b": {
+   "model": "model-b",
+   "calls": 2
+  },
+  "provider_c": {
+   "model": "model-c",
+   "calls": 2
+  }
+ }
+}

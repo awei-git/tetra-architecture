@@ -1,0 +1,31 @@
+# One run of the Tetra pipeline (ingest -> factors -> analysis -> report) into the
+# local Postgres. Research output only: email is off in the env file and nothing is published.
+# Each run leaves a receipt under /var/lib/tetra-workbench/runs/<UTC stamp>/.
+[Unit]
+Description=Tetra pipeline run (workbench)
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=tetra
+Group=tetra
+EnvironmentFile=/etc/tetra-workbench/env
+Environment=HOME=/var/lib/tetra-workbench
+ExecStart=/opt/tetra-workbench/src/deploy/pipeline.sh
+TimeoutStartSec=3h
+Nice=10
+StateDirectory=tetra-workbench
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tetra-workbench/src
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install test dependencies
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet -r requirements-dev.txt
+      - name: Start a disposable PostgreSQL on an owner-only socket
+        run: |
+          PGBIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          install -d -m 700 /tmp/pgsock
+          "$PGBIN/initdb" -D /tmp/pgdata -U tetra_test_owner --auth=trust >/dev/null
+          "$PGBIN/pg_ctl" -D /tmp/pgdata -o "-k /tmp/pgsock -p 55439 -c listen_addresses=''" -l /tmp/pg.log -w start
+      - name: pytest
+        env:
+          TETRA_TEST_POSTGRES_SOCKET: /tmp/pgsock
+        run: /tmp/venv/bin/python -m pytest -q
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stable toolchain (edition 2024 needs Rust 1.85 or later)
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: cargo test
+        run: cargo test --locked
