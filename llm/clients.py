@@ -40,33 +40,94 @@ class RateLimitError(LLMClientError):
     pass
 
 
+class LLMTimeoutError(LLMClientError):
+    """The request ran into its per-request timeout."""
+
+
+# Per-request timeout. Every client passes one on every call: the constructor argument wins,
+# then TETRA_LLM_TIMEOUT_SECONDS, then the client's own default (600 s; Gemini 120 s). For the
+# SDK clients it bounds each read; connecting keeps the SDKs' 5 s.
+#
+# Retries. The OpenAI and Anthropic SDKs (DeepSeek goes through the OpenAI one) retry
+# connection errors, timeouts and 408/409/429/5xx themselves (default max_retries = 2), so
+# one generate() can spend up to three timeouts before it raises LLMTimeoutError. The
+# tenacity decorator on those three clients retries RateLimitError only: generate() rewraps
+# every other exception as LLMClientError, and a second retry layer over the SDK's would
+# allow nine timeouts per call. The Gemini decorator has no filter and retries any failure,
+# timeouts included, three times.
+DEFAULT_TIMEOUT_SECONDS = 600.0
+TIMEOUT_ENV = "TETRA_LLM_TIMEOUT_SECONDS"
+_TIMEOUT_CLASS_NAMES = ("APITimeoutError", "DeadlineExceeded", "TimeoutExpired")
+
+
+def resolve_timeout(explicit: Optional[float], default: float) -> float:
+    """Seconds: ``explicit`` if given, else TETRA_LLM_TIMEOUT_SECONDS, else ``default``."""
+    if explicit is not None:
+        value = float(explicit)
+        if value <= 0:
+            raise ValueError(f"timeout must be positive, got {explicit!r}")
+        return value
+    raw = os.environ.get(TIMEOUT_ENV, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+        logger.warning(f"{TIMEOUT_ENV}={raw!r} is not a positive number; using {default:g}s")
+    return float(default)
+
+
+def is_timeout_error(exc: BaseException) -> bool:
+    """True for a timeout raised by httpx, a provider SDK, asyncio or subprocess."""
+    seen = exc
+    while seen is not None:
+        if isinstance(seen, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)):
+            return True
+        if type(seen).__name__ in _TIMEOUT_CLASS_NAMES:
+            return True
+        seen = seen.__cause__
+    return False
+
+
 class BaseLLMClient(ABC):
-    def __init__(self, name: str, model: str, api_key: str, max_tokens: int = 8000, temperature: float = 0.1):
+    DEFAULT_TIMEOUT_SECONDS = DEFAULT_TIMEOUT_SECONDS
+
+    def __init__(self, name: str, model: str, api_key: str, max_tokens: int = 8000, temperature: float = 0.1,
+                 timeout: Optional[float] = None):
         self.name = name
         self.model = model
         self.api_key = api_key
         self.max_tokens = max_tokens
         self.temperature = temperature
+        self.timeout_seconds = resolve_timeout(timeout, self.DEFAULT_TIMEOUT_SECONDS)
         self.total_tokens_used = 0
         self.total_requests = 0
+
+    def _request_timeout(self) -> httpx.Timeout:
+        """The per-request timeout for an httpx-based SDK; connecting keeps the SDKs' 5 s."""
+        return httpx.Timeout(self.timeout_seconds, connect=min(5.0, self.timeout_seconds))
 
     @abstractmethod
     async def generate(self, prompt: str, system: Optional[str] = None, temperature: Optional[float] = None) -> str:
         pass
 
     def get_stats(self) -> dict:
-        return {"provider": self.name, "model": self.model, "requests": self.total_requests, "tokens": self.total_tokens_used}
+        return {"provider": self.name, "model": self.model, "requests": self.total_requests,
+                "tokens": self.total_tokens_used, "timeout_seconds": self.timeout_seconds}
 
 
 class OpenAIClient(BaseLLMClient):
-    def __init__(self, api_key: str, model: str = "gpt-5.2", max_tokens: int = 8000, temperature: float = 0.1):
-        super().__init__("openai", model, api_key, max_tokens, temperature)
+    def __init__(self, api_key: str, model: str = "gpt-5.2", max_tokens: int = 8000, temperature: float = 0.1,
+                 timeout: Optional[float] = None):
+        super().__init__("openai", model, api_key, max_tokens, temperature, timeout)
         from openai import AsyncOpenAI
 
         self.client = AsyncOpenAI(api_key=api_key)
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=4, max=60),
-           retry=retry_if_exception_type((httpx.HTTPError, RateLimitError)), reraise=True)
+           retry=retry_if_exception_type(RateLimitError), reraise=True)
     async def generate(self, prompt: str, system: Optional[str] = None, temperature: Optional[float] = None) -> str:
         try:
             messages = []
@@ -77,6 +138,7 @@ class OpenAIClient(BaseLLMClient):
                 model=self.model, messages=messages,
                 max_completion_tokens=self.max_tokens,
                 temperature=temperature or self.temperature,
+                timeout=self._request_timeout(),
             )
             self.total_requests += 1
             if response.usage:
@@ -86,20 +148,23 @@ class OpenAIClient(BaseLLMClient):
                 raise LLMClientError("OpenAI returned empty response")
             return content
         except Exception as e:
+            if is_timeout_error(e):
+                raise LLMTimeoutError(f"OpenAI: timed out ({self.timeout_seconds:g}s per request): {e}")
             if "rate_limit" in str(e).lower():
                 raise RateLimitError(str(e))
             raise LLMClientError(f"OpenAI: {e}")
 
 
 class ClaudeClient(BaseLLMClient):
-    def __init__(self, api_key: str, model: str = "claude-opus-4-6", max_tokens: int = 8000, temperature: float = 0.1):
-        super().__init__("claude", model, api_key, max_tokens, temperature)
+    def __init__(self, api_key: str, model: str = "claude-opus-4-6", max_tokens: int = 8000, temperature: float = 0.1,
+                 timeout: Optional[float] = None):
+        super().__init__("claude", model, api_key, max_tokens, temperature, timeout)
         from anthropic import AsyncAnthropic
 
         self.client = AsyncAnthropic(api_key=api_key)
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=4, max=60),
-           retry=retry_if_exception_type((httpx.HTTPError, RateLimitError)), reraise=True)
+           retry=retry_if_exception_type(RateLimitError), reraise=True)
     async def generate(self, prompt: str, system: Optional[str] = None, temperature: Optional[float] = None) -> str:
         try:
             response = await self.client.messages.create(
@@ -107,6 +172,7 @@ class ClaudeClient(BaseLLMClient):
                 temperature=temperature or self.temperature,
                 system=system or "",
                 messages=[{"role": "user", "content": prompt}],
+                timeout=self._request_timeout(),
             )
             self.total_requests += 1
             if response.usage:
@@ -116,20 +182,23 @@ class ClaudeClient(BaseLLMClient):
                 raise LLMClientError("Claude returned empty response")
             return content
         except Exception as e:
+            if is_timeout_error(e):
+                raise LLMTimeoutError(f"Claude: timed out ({self.timeout_seconds:g}s per request): {e}")
             if "rate_limit" in str(e).lower():
                 raise RateLimitError(str(e))
             raise LLMClientError(f"Claude: {e}")
 
 
 class DeepSeekClient(BaseLLMClient):
-    def __init__(self, api_key: str, model: str = "deepseek-v4-pro", max_tokens: int = 8000, temperature: float = 0.1):
-        super().__init__("deepseek", model, api_key, max_tokens, temperature)
+    def __init__(self, api_key: str, model: str = "deepseek-v4-pro", max_tokens: int = 8000, temperature: float = 0.1,
+                 timeout: Optional[float] = None):
+        super().__init__("deepseek", model, api_key, max_tokens, temperature, timeout)
         from openai import AsyncOpenAI
 
         self.client = AsyncOpenAI(api_key=api_key, base_url="https://api.deepseek.com/v1")
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=4, max=60),
-           retry=retry_if_exception_type((httpx.HTTPError, RateLimitError)), reraise=True)
+           retry=retry_if_exception_type(RateLimitError), reraise=True)
     async def generate(self, prompt: str, system: Optional[str] = None, temperature: Optional[float] = None) -> str:
         try:
             messages = []
@@ -140,6 +209,7 @@ class DeepSeekClient(BaseLLMClient):
                 model=self.model, messages=messages,
                 max_tokens=self.max_tokens,
                 temperature=temperature or self.temperature,
+                timeout=self._request_timeout(),
             )
             self.total_requests += 1
             if response.usage:
@@ -149,14 +219,19 @@ class DeepSeekClient(BaseLLMClient):
                 raise LLMClientError("DeepSeek returned empty response")
             return content
         except Exception as e:
+            if is_timeout_error(e):
+                raise LLMTimeoutError(f"DeepSeek: timed out ({self.timeout_seconds:g}s per request): {e}")
             if "rate_limit" in str(e).lower():
                 raise RateLimitError(str(e))
             raise LLMClientError(f"DeepSeek: {e}")
 
 
 class GeminiClient(BaseLLMClient):
-    def __init__(self, api_key: str, model: str = "gemini-3-flash-preview", max_tokens: int = 8000, temperature: float = 0.1):
-        super().__init__("gemini", model, api_key, max_tokens, temperature)
+    DEFAULT_TIMEOUT_SECONDS = 120.0
+
+    def __init__(self, api_key: str, model: str = "gemini-3-flash-preview", max_tokens: int = 8000, temperature: float = 0.1,
+                 timeout: Optional[float] = None):
+        super().__init__("gemini", model, api_key, max_tokens, temperature, timeout)
         import google.generativeai as genai
         genai.configure(api_key=api_key)
         safety = [
@@ -179,7 +254,7 @@ class GeminiClient(BaseLLMClient):
                 lambda: self._model.generate_content(
                     full_prompt, generation_config=gen_config,
                     tools=None, tool_config=tool_config,
-                    request_options={"timeout": 120},
+                    request_options={"timeout": self.timeout_seconds},
                 ),
             )
             self.total_requests += 1
@@ -190,6 +265,8 @@ class GeminiClient(BaseLLMClient):
                 raise LLMClientError("Gemini returned empty response")
             return content
         except Exception as e:
+            if is_timeout_error(e):
+                raise LLMTimeoutError(f"Gemini: timed out ({self.timeout_seconds:g}s per request): {e}")
             if "quota" in str(e).lower() or "rate" in str(e).lower():
                 raise RateLimitError(str(e))
             raise LLMClientError(f"Gemini: {e}")
@@ -198,8 +275,12 @@ class GeminiClient(BaseLLMClient):
 class ClaudeCLIClient(BaseLLMClient):
     """Bridge to the Claude Code CLI: uses a subscription quota, not API billing."""
 
-    def __init__(self, model: str = "sonnet", max_tokens: int = 8000, temperature: float = 0.1):
-        super().__init__("claude-cli", model, api_key="subscription", max_tokens=max_tokens, temperature=temperature)
+    DEFAULT_TIMEOUT_SECONDS = 600.0
+
+    def __init__(self, model: str = "sonnet", max_tokens: int = 8000, temperature: float = 0.1,
+                 timeout: Optional[float] = None):
+        super().__init__("claude-cli", model, api_key="subscription", max_tokens=max_tokens, temperature=temperature,
+                         timeout=timeout)
         self._cli_path = shutil.which("claude")
         if not self._cli_path:
             raise LLMClientError("claude CLI not found in PATH")
@@ -216,7 +297,7 @@ class ClaudeCLIClient(BaseLLMClient):
             loop = asyncio.get_event_loop()
             proc = await loop.run_in_executor(
                 None,
-                lambda: subprocess.run(cmd, capture_output=True, text=True, timeout=600),
+                lambda: subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_seconds),
             )
             self.total_requests += 1
             if proc.returncode != 0:
@@ -229,7 +310,7 @@ class ClaudeCLIClient(BaseLLMClient):
                 raise LLMClientError("claude CLI returned empty response")
             return content
         except subprocess.TimeoutExpired:
-            raise LLMClientError("claude CLI timed out (600s)")
+            raise LLMTimeoutError(f"claude CLI timed out ({self.timeout_seconds:g}s)")
         except LLMClientError:
             raise
         except Exception as e:

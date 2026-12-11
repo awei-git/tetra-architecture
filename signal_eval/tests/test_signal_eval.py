@@ -11,7 +11,7 @@ from prereg.prereg import PREREG_DIR, PreregError, load_protocol, require_frozen
 from signal_eval import attempts, ledger
 from signal_eval.extract import EXTRACTION_VERSION, signals_from_debate, signals_from_meta
 from signal_eval.record import record_debate
-from signal_eval.score import binom_sf, build_report, entry_index, score_signals, wilson
+from signal_eval.score import binom_sf, build_report, entry_index, score_signals, track_record_blocks, wilson
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -74,6 +74,49 @@ def test_record_writes_signals_and_one_attempt(tmp_path):
     assert att['inputs']['payload_sha256'] == ledger.digest(SAMPLE)
 
 
+def test_record_keeps_the_plain_attempt_shape_and_adds_the_run_account_when_present(tmp_path):
+    # a payload without a run account
+    _, att = record_debate(SAMPLE, signal_path=tmp_path / 's.jsonl', attempt_path=tmp_path / 'a.jsonl', **KW)
+    assert att['params'] == {'run_id': KW['run_id'], 'extraction_version': EXTRACTION_VERSION}
+
+    account = {'status': 'degraded',
+               'failures': [{'round': 'round2', 'role': 'crowd', 'client': 'gemini',
+                             'error_class': 'TimeoutError', 'message': 'provider text'}],
+               'attribution': {'roles': {'macro': {'client': 'claude', 'provider': 'anthropic', 'model': 'm'}}},
+               'conflict_rulings': {'conflicts': 1, 'ruled': 0, 'unruled': 1, 'items': [{'topic': 't'}]}}
+    kw = {**KW, 'run_id': KW['run_id'] + ':2'}
+    written, att2 = record_debate({**SAMPLE, **account}, signal_path=tmp_path / 's.jsonl',
+                                  attempt_path=tmp_path / 'a.jsonl', **kw)
+    run = att2['params']['debate_run']
+    assert run['status'] == 'degraded' and run['attribution'] == account['attribution']
+    assert run['failures'] == [{'round': 'round2', 'role': 'crowd', 'client': 'gemini', 'error_class': 'TimeoutError'}]
+    assert run['conflict_rulings'] == {'conflicts': 1, 'ruled': 0, 'unruled': 1}
+    # same extraction rules: the signals of both runs have the same fields, and both chains verify
+    sigs = ledger.verify(ledger.read(str(tmp_path / 's.jsonl')))
+    assert {frozenset(s) for s in sigs} == {frozenset(sigs[0])}
+    assert all(s['extraction_version'] == EXTRACTION_VERSION for s in sigs)
+    assert [a['seq'] for a in ledger.verify(ledger.read(str(tmp_path / 'a.jsonl')))] == [1, 2]
+
+
+def test_record_reads_back_what_it_appended(tmp_path, monkeypatch):
+    from signal_eval import record
+
+    real_append = ledger.append
+    signal_path = tmp_path / 's.jsonl'
+
+    def lossy_append(path, records):
+        out = real_append(path, records)
+        if path == str(signal_path):      # the last line is gone by the time the append returns
+            lines = signal_path.read_text().splitlines()
+            signal_path.write_text('\n'.join(lines[:-1]) + '\n')
+        return out
+
+    monkeypatch.setattr(record.ledger, 'append', lossy_append)
+    with pytest.raises(ledger.LedgerError, match='read-back'):
+        record_debate(SAMPLE, signal_path=signal_path, attempt_path=tmp_path / 'a.jsonl', **KW)
+    assert not (tmp_path / 'a.jsonl').exists()      # no attempt entry cites signals that did not land
+
+
 def test_entry_is_first_close_after_known_at():
     dates = list(pd.bdate_range('2026-03-23', periods=5).date)
     assert dates[entry_index(dates, '2026-03-24T23:08:37-04:00')] == pd.Timestamp('2026-03-25').date()
@@ -109,6 +152,29 @@ def test_scoring_hits_excess_pending_and_missing():
     assert rep['calibration_own_horizon']['n'] == 3   # high -> 0.70 from the protocol map
     assert rep['confirmatory'][0]['status'] == 'not_evaluable'   # nothing is forward
     assert rep['by_horizon']['20']['all']['mean_signed_excess_cluster_bootstrap']['status'] == 'not_estimable'
+
+
+def test_track_record_blocks_give_each_role_its_own_scored_calls():
+    sigs = [_sig('UP', 'long'), _sig('DN', 'short'), _sig('DN', 'long'), _sig('ZZZ', 'long'),
+            {**_sig('UP', 'short'), 'signal_type': 'debate.r1.crowd'}]
+    rows = score_signals(sigs, _closes(), PROTO)
+    # the shape signal_eval_run.py score writes: a header, the report body, the scored rows
+    report = {'header': {'as_of': '2026-07-10', 'mode': 'exploratory'}, **build_report(sigs, rows, PROTO),
+              'rows': rows}
+    blocks = track_record_blocks(report)
+
+    assert set(blocks) == {'macro', 'crowd'}      # micro has no scored call: no block, the slot stays empty
+    macro = blocks['macro'].splitlines()
+    assert macro[0] == ('=== YOUR TRACK RECORD (macro analyst; round-1 calls scored as of 2026-07-10, '
+                        'exploratory) ===')
+    assert macro[1].startswith('Own horizon: 2/3 calls beat the benchmark (hit rate 0.67, 95% interval 0.21-0.94), '
+                               'mean excess return +0.0263, 1 run(s)')
+    assert macro[2] == ('By horizon: 5d 2/3 (0.67, mean excess +0.0066) | 20d 2/3 (0.67, mean excess +0.0263) | '
+                        '60d 2/3 (0.67, mean excess +0.0790)')
+    assert macro[3] == 'Largest misses: DN long -0.0601 (2026-03-25 to 2026-04-22)'
+    assert 'UP short' in blocks['crowd'] and 'UP short' not in blocks['macro']      # each role: its own calls only
+    assert track_record_blocks(report) == blocks      # pure
+    assert track_record_blocks({}) == {} and track_record_blocks({'own_horizon': {'signal_type': {}}}) == {}
 
 
 def test_stats_helpers():

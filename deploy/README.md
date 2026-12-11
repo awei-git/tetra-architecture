@@ -8,7 +8,9 @@
   only, never the matched text.
 - `install_export.sh`, `bootstrap.sh`, `lib.sh`, `selfcheck.sh`, `pipeline.sh`, `wb_check.py`:
   install, first-time setup, self-check and the scheduled pipeline on the workbench VM.
-  `env.example` is the template for the root-only environment file.
+  `env.example` is the template for the root-only environment file. `pipeline.sh` runs each
+  stage under a time limit (`TETRA_WB_STAGE_TIMEOUT`, or an even share of a budget below the
+  unit's 3 h limit) and marks a stage that hit it as `timeout` in the receipt.
 - `systemd/`: API and pipeline units with sandboxing options, and the daily timer.
 
 ## Tests

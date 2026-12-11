@@ -151,6 +151,50 @@ def calibration(rows, proto):
             'brier_climatology': round(base * (1 - base), 4), 'reliability': table}
 
 
+def track_record_blocks(report, roles=('macro', 'micro', 'crowd'), worst=3):
+    """Compact per-role text for round 1's track-record slot of the debate, from a scored
+    report as ``signal_eval/signal_eval_run.py score`` writes it (``header``, ``by_horizon``,
+    ``own_horizon``, ``rows``).
+
+    Returns ``{role: text}`` for each role whose ``debate.r1.<role>`` signals have at least one
+    scored call at its own horizon; a role with none is left out and keeps an empty slot. Each
+    analyst gets only its own record. Pure: the same report gives the same text.
+    """
+    header = report.get('header') or {}
+    own = (report.get('own_horizon') or {}).get('signal_type') or {}
+    blocks = {}
+    for role in roles:
+        st = f'debate.r1.{role}'
+        cell = own.get(st)
+        if not cell or not cell.get('n'):
+            continue
+        lo, hi = cell['hit_rate_wilson95']
+        lines = [
+            f"=== YOUR TRACK RECORD ({role} analyst; round-1 calls scored as of {header.get('as_of', '?')}, "
+            f"{header.get('mode', 'exploratory')}) ===",
+            f"Own horizon: {cell['hits']}/{cell['n']} calls beat the benchmark (hit rate {cell['hit_rate']:.2f}, "
+            f"95% interval {lo:.2f}-{hi:.2f}), mean excess return {cell['mean_signed_excess']:+.4f}, "
+            f"{cell['runs']} run(s)" + (f". {cell['note']}" if cell.get('note') else ''),
+        ]
+        per_h = []
+        for h, block in (report.get('by_horizon') or {}).items():
+            c = (block.get('signal_type') or {}).get(st)
+            if c and c.get('n'):
+                per_h.append(f"{h}d {c['hits']}/{c['n']} ({c['hit_rate']:.2f}, mean excess {c['mean_signed_excess']:+.4f})")
+        if per_h:
+            lines.append('By horizon: ' + ' | '.join(per_h))
+        misses = sorted((r for r in report.get('rows') or []
+                         if r.get('signal_type') == st and r.get('status') == 'scored'
+                         and r.get('horizon') == r.get('own_horizon') and not r.get('hit')),
+                        key=lambda r: (r['signed_excess'], r['symbol'], r['signal_id']))[:worst]
+        if misses:
+            lines.append('Largest misses: ' + '; '.join(
+                f"{r['symbol']} {r['direction']} {r['signed_excess']:+.4f} ({r['entry_date']} to {r['exit_date']})"
+                for r in misses))
+        blocks[role] = '\n'.join(lines)
+    return blocks
+
+
 def build_report(signals, rows, proto, *, confirmatory_ids=frozenset()):
     """Grouped scores. ``confirmatory_ids``: signals made after the protocol froze; only
     they count toward the confirmatory test, everything else is exploratory."""

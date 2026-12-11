@@ -168,3 +168,111 @@ def test_alert_issue_posts_through_gh(tmp_path, monkeypatch):
     assert calls[0][1].startswith(pdl.MARKER)
     pdl.GitHubIssueSink("#7").post({}, "body")              # no repo: gh reads it from the git remote
     assert calls[-1][0] == ["gh", "issue", "comment", "7", "--body-file", "-"]
+
+
+# --- the 20-session observation period -----------------------------------------------------
+
+from strategy_lab.paper_daily import MIN_OBSERVATION_SESSIONS, observation_period  # noqa: E402
+
+AFTER_OPEN = list(sessions("2026-11-23", "2026-12-31").index)      # sessions after the 2026-11-20 open
+
+
+def book_with_sessions(tmp_path, n):
+    """A book opened on 2026-11-20 and marked for the next n sessions."""
+    d = open_book(tmp_path)
+    if n:
+        paper.step(str(d), prices_through(AFTER_OPEN[n - 1]), pdl.BOOKS[BOOK].weights, BOOK,
+                   pdl.BOOKS[BOOK].code_sha256())
+    return d
+
+
+def check(tmp_path, capsys):
+    code = pdl.main(["--book", BOOK, "--paper-root", str(tmp_path / "paper"),
+                     "--log-dir", str(tmp_path / "runs"), "--check-observation"])
+    return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+def test_observation_period_counts_sessions_after_the_open(tmp_path):
+    assert MIN_OBSERVATION_SESSIONS == 20
+    events = ledger(book_with_sessions(tmp_path, 19))
+    assert observation_period(events[:1]) == {
+        "observation_sessions": 0, "observation_required": 20, "observation_complete": False}
+    assert observation_period(events)["observation_sessions"] == 19
+    assert observation_period(events)["observation_complete"] is False
+    # a rebalance and a mark on one date are one session; the open date never counts
+    dates = {e["date"] for e in events[1:]}
+    assert len(dates) == 19 and events[0]["date"] not in dates and len(events) - 1 >= 19
+    assert observation_period(events, required=5)["observation_required"] == 20      # never fewer than 20
+    assert observation_period(events, required=30)["observation_required"] == 30
+
+
+def test_observation_period_completes_at_twenty_sessions(tmp_path):
+    events = ledger(book_with_sessions(tmp_path, 20))
+    assert observation_period(events) == {
+        "observation_sessions": 20, "observation_required": 20, "observation_complete": True}
+    assert observation_period(events, required=30)["observation_complete"] is False
+
+
+def test_observation_period_refuses_a_ledger_that_does_not_verify(tmp_path):
+    import pytest
+
+    events = ledger(book_with_sessions(tmp_path, 20))
+    events[3]["nav"] = events[3]["nav"] * 2      # an edited line
+    with pytest.raises(ValueError, match="hash mismatch"):
+        observation_period(events)
+    with pytest.raises(ValueError, match="prev_hash mismatch"):
+        observation_period(events[:2] + events[3:])      # a dropped line
+    with pytest.raises(ValueError, match="missing or empty"):
+        observation_period([])
+
+
+def test_daily_run_reports_the_observation_state_per_book(tmp_path):
+    d = open_book(tmp_path)
+    code, rec = run(tmp_path, "2026-11-23T17:00:00-05:00", prices_through("2026-11-23"))
+    assert rec["status"] == "advanced"
+    assert (rec["observation_sessions"], rec["observation_required"], rec["observation_complete"]) == (1, 20, False)
+    code, rec = run(tmp_path, "2026-11-23T20:30:00-05:00", None)
+    assert rec["status"] == "up_to_date" and rec["observation_sessions"] == 1
+
+    paper.step(str(d), prices_through(AFTER_OPEN[19]), pdl.BOOKS[BOOK].weights, BOOK,
+               pdl.BOOKS[BOOK].code_sha256())
+    code, rec = run(tmp_path, "2026-12-21T20:30:00-05:00", None)
+    assert rec["status"] == "up_to_date" and rec["last_before"] == str(AFTER_OPEN[19].date())
+    assert rec["observation_sessions"] == 20 and rec["observation_complete"] is True
+
+    # a ledger that fails verification gets an alert and no observation claim
+    path = os.path.join(d, paper.LEDGER)
+    lines = open(path).read().splitlines()
+    open(path, "w").write("\n".join(lines[:2] + lines[3:]) + "\n")
+    code, rec = run(tmp_path, "2026-12-21T20:40:00-05:00", None, extra=["--no-alert"])
+    assert code == 1 and rec["status"] == "alert" and "observation_complete" not in rec
+
+
+def test_check_observation_exits_non_zero_until_the_period_is_complete(tmp_path, capsys):
+    d = book_with_sessions(tmp_path, 19)
+    before = open(os.path.join(d, paper.LEDGER)).read()
+    code, rec = check(tmp_path, capsys)
+    assert code == 1 and rec["observation_sessions"] == 19 and rec["observation_complete"] is False
+    assert not (tmp_path / "runs").exists()      # no lock, no log line
+    assert open(os.path.join(d, paper.LEDGER)).read() == before      # and no step
+
+    paper.step(str(d), prices_through(AFTER_OPEN[19]), pdl.BOOKS[BOOK].weights, BOOK,
+               pdl.BOOKS[BOOK].code_sha256())
+    code, rec = check(tmp_path, capsys)
+    assert code == 0 and rec["observation_sessions"] == 20 and rec["observation_complete"] is True
+    assert rec["last"] == str(AFTER_OPEN[19].date())
+
+
+def test_check_observation_fails_on_a_missing_or_broken_ledger(tmp_path, capsys):
+    code, rec = check(tmp_path, capsys)      # no book at all
+    assert code == 1 and rec["observation_complete"] is False and "missing or empty" in rec["error"]
+
+    d = book_with_sessions(tmp_path, 20)
+    path = os.path.join(d, paper.LEDGER)
+    events = ledger(d)
+    events[5]["nav"] += 1.0
+    with open(path, "w") as f:
+        f.writelines(json.dumps(e, sort_keys=True) + "\n" for e in events)
+    code, rec = check(tmp_path, capsys)
+    assert code == 1 and rec["observation_complete"] is False and "hash mismatch" in rec["error"]
+    assert "observation_sessions" not in rec      # no count from a ledger that does not verify

@@ -4,6 +4,7 @@ usage: python strategy_lab/paper_daily.py [--book trend_tilt_v1] [--book rp_absm
                                           [--paper-root DIR] [--data-dir DIR] [--log-dir DIR]
                                           [--alert-issue [OWNER/REPO]#N] [--grace-hours H]
                                           [--no-refresh] [--no-alert] [--now ISO]
+       python strategy_lab/paper_daily.py --check-observation [--book ...] [--paper-root DIR]
 
 One run brings each book up to the latest NYSE session whose close is at least
 15 minutes old (exchange calendar, so holidays and early closes are handled).
@@ -23,6 +24,13 @@ consecutive events; the ledger is append-only, so this one is after the fact).
 Every run appends one JSON line per book to <log-dir>/paper_daily.jsonl. Alerts go
 to an ``AlertSink`` once per (book, kind, target session): standard error by default,
 or a GitHub issue comment (through ``gh``) when --alert-issue names one.
+
+Each line of a book whose ledger verifies carries observation_sessions (sessions marked
+after the open), observation_required (20) and observation_complete: a paper book is
+reported only after a full observation period of 20 trading days. --check-observation
+reads the ledgers and nothing else (no step, no price load, no alert, no log line) and
+exits 0 only when every selected book has a verifying ledger and a complete observation
+period, so a reporting step can be gated on it.
 
 Books come from ``BOOKS``, a registry of ``Book(weights, code_sha256)``; prices from a
 ``PriceLoader``. The default loader reads a closes CSV; the market-data fetcher that
@@ -204,6 +212,26 @@ def check_nav(events, start, max_nav_move):
     return [("nav_jump", "NAV change over limit: " + ", ".join(out))] if out else []
 
 
+MIN_OBSERVATION_SESSIONS = 20
+
+
+def observation_period(events, required=MIN_OBSERVATION_SESSIONS):
+    """Where a paper book stands in its observation period, from its ledger events alone.
+
+    The hash chain is verified first (``ValueError`` when it does not hold, or when there is no
+    open event), so the count never comes from a ledger that fails verification. A session
+    counts once the book has a mark or rebalance event for it after the open; the open date
+    itself does not count. ``required`` may be raised, never lowered below 20.
+    """
+    if not events:
+        raise ValueError("ledger missing or empty")
+    paper.verify_ledger(events)
+    required = max(MIN_OBSERVATION_SESSIONS, int(required))
+    sessions = len({e["date"] for e in events[1:] if e["type"] in ("mark", "rebalance")})
+    return {"observation_sessions": sessions, "observation_required": required,
+            "observation_complete": sessions >= required}
+
+
 def run_book(book, paper_dir, load, target, close_utc, now_utc, sessions_fn, opts):
     """Advance one book to `target`; returns the run record."""
     spec = BOOKS[book]
@@ -222,6 +250,7 @@ def run_book(book, paper_dir, load, target, close_utc, now_utc, sessions_fn, opt
                                                          + events[0]["strategy_id"])]}
     last_date = pd.Timestamp(events[-1]["date"])
     rec["last_before"] = events[-1]["date"]
+    rec.update(observation_period(events))
     if last_date >= target:
         return {**rec, "status": "up_to_date"}
 
@@ -255,6 +284,7 @@ def run_book(book, paper_dir, load, target, close_utc, now_utc, sessions_fn, opt
     events = paper.read_ledger(path)
     rec.update(status="advanced", appended=added, last=events[-1]["date"],
                nav=events[-1]["nav"], head_hash=events[-1]["hash"])
+    rec.update(observation_period(events))
     nav_problems = check_nav(events, len(events) - len(added), opts.max_nav_move)
     if nav_problems:
         rec.update(status="alert", problems=nav_problems)
@@ -289,6 +319,27 @@ def post_alerts(rec, opts, log_path, sink):
     return [k for k, _ in rec["problems"]]
 
 
+def check_observation(books, paper_root):
+    """Read-only gate: print one JSON line per book; 0 only when every book's ledger verifies,
+    belongs to that book and has a complete observation period, 1 otherwise."""
+    worst = 0
+    for book in books:
+        path = os.path.join(paper_root, book, paper.LEDGER)
+        rec = {"book": book, "ledger": path}
+        try:
+            events = paper.read_ledger(path)
+            rec.update(observation_period(events))
+            if events[0]["strategy_id"] != book:
+                raise ValueError("ledger belongs to " + events[0]["strategy_id"])
+            rec["last"] = events[-1]["date"]
+        except (ValueError, KeyError) as e:
+            rec.update(observation_complete=False, error=f"ledger verify: {e}")
+        if not rec["observation_complete"]:
+            worst = 1
+        print(json.dumps(rec, sort_keys=True))
+    return worst
+
+
 def main(argv=None, sessions_fn=nyse_sessions, loader=None, sink=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--book", action="append", choices=sorted(BOOKS))
@@ -303,9 +354,14 @@ def main(argv=None, sessions_fn=nyse_sessions, loader=None, sink=None):
     ap.add_argument("--no-refresh", action="store_true")
     ap.add_argument("--no-alert", action="store_true")
     ap.add_argument("--now", help="ISO timestamp with offset, for replays and tests")
+    ap.add_argument("--check-observation", action="store_true",
+                    help="only report whether each book's 20-session observation period is complete; "
+                         "exit 1 when any is not (writes nothing)")
     opts = ap.parse_args(argv)
     opts.grace = pd.Timedelta(hours=opts.grace_hours)
     books = opts.book or [TREND_TILT_ID]
+    if opts.check_observation:
+        return check_observation(books, opts.paper_root)
     sink = sink or make_sink(opts)
 
     os.makedirs(opts.log_dir, exist_ok=True)

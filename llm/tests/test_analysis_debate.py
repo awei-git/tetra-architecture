@@ -230,8 +230,11 @@ class RunDebateTests(unittest.IsolatedAsyncioTestCase):
                                   clock=lambda: known)
 
         self.assertEqual(result["status"], "success")
+        self.assertEqual(result["failures"], [])
         self.assertEqual(result["participants"], ["claude", "deepseek", "gemini"])
-        self.assertEqual(result["synthesizer"], "claude,deepseek,gemini")
+        self.assertEqual(result["synthesizer"], "claude,deepseek,gemini")   # the fallback chain
+        self.assertEqual(result["synthesized_by"], "claude")                # who wrote it
+        self.assertEqual(result["recording"], {"recorded": True, "signals": None, "attempt": None, "error": None})
         self.assertEqual(result["round1_trades"], 3)
         self.assertEqual(result["top_trades"], [{"id": "T1", "title": "rotate cyclicals into defensives",
                                                  "confidence": 0.7, "sell": "AAA", "buy": "BBB"}])
@@ -239,10 +242,13 @@ class RunDebateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("AAA: score=-0.300 action=sell", str(claude.calls[2]["prompt"]))
         [(as_of, payload, known_at)] = received
         self.assertEqual((as_of, known_at), (AS_OF, known.isoformat()))
-        self.assertEqual(set(payload), {"round1", "round2", "synthesis", "llm_stats"})
+        self.assertEqual(set(payload), {"round1", "round2", "synthesis", "llm_stats", "status", "failures",
+                                        "attribution", "independence", "conflict_rulings", "track_record",
+                                        "deadline"})
+        self.assertEqual(payload["status"], "success")
         self.assertEqual(payload["llm_stats"]["gemini"]["model"], "gemini-model")
 
-    async def test_a_failing_sink_or_quant_source_does_not_fail_the_debate(self) -> None:
+    async def test_a_failing_sink_or_quant_source_does_not_fail_the_debate_but_is_reported(self) -> None:
         class NoQuant(StaticSlices):
             async def quant_signals(self, as_of):
                 raise ConnectionError("model store down")
@@ -252,7 +258,16 @@ class RunDebateTests(unittest.IsolatedAsyncioTestCase):
 
         result = await run_debate(NoQuant(), self.clients(), as_of=AS_OF, sink=bad_sink)
 
+        # the debate itself finished; the lost write makes the returned status degraded
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["recording"], {"recorded": False, "signals": None, "attempt": None,
+                                               "error": "OSError: disk full"})
+        self.assertEqual([(f["round"], f["error_class"]) for f in result["failures"]], [("recording", "OSError")])
+
+        # without a sink nothing is recorded, and that is not a failure
+        result = await run_debate(StaticSlices(), self.clients(), as_of=AS_OF)
         self.assertEqual(result["status"], "success")
+        self.assertIsNone(result["recording"]["recorded"])
 
 
 def test_signal_ledger_sink_records_every_directional_call(tmp_path) -> None:
@@ -263,9 +278,10 @@ def test_signal_ledger_sink_records_every_directional_call(tmp_path) -> None:
     payload = {"round1": {"macro": r1}, "round2": {}, "synthesis": SYNTHESIS,
                "llm_stats": {"claude": {"model": "m"}}}
 
-    signal_ledger_sink(signals, attempts)(AS_OF, payload, "2026-04-24T21:00:00+00:00")
+    wrote = signal_ledger_sink(signals, attempts)(AS_OF, payload, "2026-04-24T21:00:00+00:00")
 
     rows = [json.loads(line) for line in signals.read_text().splitlines()]
+    assert wrote == {"signals": len(rows), "attempt": 1}
     assert {(r["symbol"], r["direction"]) for r in rows} >= {("CCC", "long"), ("AAA", "short"), ("BBB", "long")}
     assert "DDD" not in {r["symbol"] for r in rows}   # no direction: excluded, and the exclusion is logged
     [attempt] = [json.loads(line) for line in attempts.read_text().splitlines()]

@@ -84,7 +84,7 @@ pytest
 | Forward capture with hash chain and git anchor | Implemented; daily timer packaged, not yet installed |
 | Pre-registration gate | Implemented, enforced |
 | Paper books with drift guard | Running daily |
-| 20-trading-day observation period before a strategy is reported | Governance rule; not enforced in code |
+| 20-trading-day observation period before a strategy is reported | Counted from the verified paper ledger and written to every daily run line; `paper_daily.py --check-observation` exits non-zero until it is complete. This extract has no reporting step that calls the check |
 | Signal ledger and outcome scoring | Implemented; scoring protocol in draft |
 | Web console behind Cloudflare Access | Application-side verification implemented; facade not deployed |
 | Rust domain core | Implemented as a standalone crate with tests; not wired in |
@@ -100,17 +100,19 @@ pytest
 | Signal ledger and outcome scoring ([`signal_eval/`](signal_eval/)) | Eval of real effects, separated from the agents that produced the calls |
 | Pre-registration gate ([`prereg/`](prereg/)) | The fence: the definition of better is fixed before results exist, and no producer can change it |
 | Point-in-time store, hash chains, git anchor | Memory with one read rule, and status claims tied to evidence that can be recomputed |
-| The stage runner's `measure`, the paper driver's checks, the anchor's re-check | Read-back after a write |
-| Timers, stage and unit timeouts | Runtime: scheduling and recovery |
+| The stage runner's `measure`, the paper driver's checks, the anchor's re-check, the signal recorder's read-back of both ledgers | Read-back after a write |
+| Timers; a timeout on every model request, a deadline on a debate run, a time limit per pipeline stage inside the unit's limit | Runtime: scheduling and recovery |
 | A receipt per run | The evidence half of an Output |
 
-What the reading leaves open, each a field in the project file:
+What a debate run records about itself: `status` (`success`, `degraded` or `failed`) with the list of failed calls; which client, vendor and model played each role and wrote the synthesis; which roles shared a client, vendor or model; how many of the synthesis's conflicts carry a ruling; whether the ledger write was confirmed. A copy without free text (error classes and counts) goes into the attempt-log entry of the run, which the run's signals point to through `run_id`.
 
-- There is no Improve step in this extract. Scored history does not yet come back to the analysts; the round-1 prompt has the slot and the run passes it empty.
-- The debate payload handed to the ledger names the clients and their models, not which client played which role or which provider wrote the synthesis.
-- A debate in which every model call failed still returns `success`.
-- Two of the five model clients set a timeout of their own.
-- No field flags a run in which the roles share one model.
+What the reading leaves open:
+
+- The Improve step is wired and switched off. `signal_eval.score.track_record_blocks` turns a scoring report into one text per analyst role and `run_debate(track_record=...)` puts it into the round-1 slot; no caller passes it, so scored history does not come back to the analysts.
+- A run in which roles share a client, vendor or model is flagged in `independence`. Nothing acts on the flag: role assignment and the synthesis order are the same as without it.
+- The synthesis is asked which side it takes on each conflict, and conflicts without a ruling are counted. A run with unruled conflicts is not held back.
+- The observation-period check is a command. Nothing in this extract runs it before a result is reported.
+- The scoring protocol is a draft, so every scoring report is exploratory.
 
 The coding agents that build and operate the platform, and the dispatch, review and release rules they work under, are described in [mira-architecture](https://github.com/awei-git/mira-architecture).
 

@@ -37,7 +37,7 @@ A strategy is reported only after the platform has produced all of the following
 3. **Forward-looking scenarios.**
 4. **A paper-trading observation period** of 20 trading days, then a comparison of paper results with what the backtest predicted.
 
-The observation period is a written governance rule; the paper books below are the mechanism that makes it observable.
+The observation period is counted in code from the paper ledger: `observation_period` in [`strategy_lab/paper_daily.py`](../strategy_lab/paper_daily.py) verifies the book's hash chain, then counts the sessions that have a mark or rebalance event after the open. The daily driver writes the count and whether the period is complete into every run line, and `paper_daily.py --check-observation` exits non-zero until every selected book has a verifying ledger and 20 sessions. The check reads the ledgers and writes nothing. This extract contains no reporting step, so nothing here calls the check before a result is reported.
 
 ## Paper books
 
@@ -65,7 +65,8 @@ There is no hindsight in the fill: a paper rebalance lags the backtest by one cl
 Every directional call from the LLM layer is held to account by [`signal_eval/`](../signal_eval/):
 
 - **Signal ledger:** each debate or meta-signal run appends its calls to an append-only, hash-chained `signals.jsonl`.
-- **Attempt log:** every recording and every scoring run appends a hash-chained row with the input snapshot hash, parameters, protocol hash, code commit and conclusion. The attempt number is the line number, so a deleted or edited line fails verification.
+- **Attempt log:** every recording and every scoring run appends a hash-chained row with the input snapshot hash, parameters, protocol hash, code commit and conclusion. The attempt number is the line number, so a deleted or edited line fails verification. The row of a debate run also carries that run's account of itself: status, which client, vendor and model played each role and wrote the synthesis, and what failed.
+- **Read-back:** after each append the recorder reads the ledger again and requires that the chain verifies and ends with the events just written; the debate reports the outcome as `recording`.
 - **Scoring:** entry is the first close after the signal's `known_at` time. Excess return is measured against a benchmark, and calibration is reported with Brier scores and Wilson intervals.
 
 Scoring parameters (horizon, benchmark, confidence mapping, bins, groups, minimum sample size, confirmatory tests) come only from the protocol's `json prereg` block; the command line has no switches for them. Changing any of them changes the protocol's hash, and the pre-registration gate then refuses to run. A confirmatory report requires a frozen protocol and counts only signals whose `known_at` is later than the freeze commit. Signals that existed before the freeze are permanently exploratory.

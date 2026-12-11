@@ -17,17 +17,27 @@ Debate structure:
 4. The payload goes to a sink (by default nothing; ``signal_ledger_sink`` records every
    directional call in the append-only signal ledger for later scoring, ``signal_eval/``).
 
+The payload and the returned record say what happened in the run, not only what it produced:
+``status`` (success / degraded / failed), ``failures``, ``attribution`` (which client, vendor
+and model played each role and wrote the synthesis), ``independence`` (which roles shared a
+client, vendor or model), ``conflict_rulings``, ``track_record`` and ``deadline``. The returned
+record adds ``recording`` (whether the sink confirmed its write).
+
 Data access is behind the ``DataSlices`` interface: the platform implements it over its
 database; ``StaticSlices`` serves fixed dictionaries for tests and demos.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
+import os
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Protocol
+from typing import Any, Callable, Dict, List, Optional, Protocol, Union
 
 logger = logging.getLogger(__name__)
 UTC = timezone.utc
@@ -82,18 +92,24 @@ class StaticSlices:
         return self.quant
 
 
-# Receives (as_of, payload, known_at) once a debate finished.
-DebateSink = Callable[[date, Dict[str, Any], str], None]
+# Receives (as_of, payload, known_at) once a debate finished. It raises when it could not
+# record; it may return {"signals": n, "attempt": seq} to say what it wrote.
+DebateSink = Callable[[date, Dict[str, Any], str], Optional[Dict[str, Any]]]
 
 
 def signal_ledger_sink(signal_path=None, attempt_path=None) -> DebateSink:
-    """A sink that appends every directional call to the signal ledger and the attempt log."""
-    def sink(as_of: date, payload: Dict[str, Any], known_at: str) -> None:
+    """A sink that appends every directional call to the signal ledger and the attempt log.
+
+    ``record_debate`` reads both ledgers back after the append and raises unless the chains
+    verify and end with the events just written, so a normal return is a confirmed write."""
+    def sink(as_of: date, payload: Dict[str, Any], known_at: str) -> Dict[str, Any]:
         from signal_eval.record import record_debate
 
-        record_debate(payload, run_id=f"debate:{as_of:%Y%m%d}:{known_at}", data_as_of=as_of,
-                      known_at=known_at, source_ref="llm.debate", signal_path=signal_path,
-                      attempt_path=attempt_path)
+        written, attempt = record_debate(
+            payload, run_id=f"debate:{as_of:%Y%m%d}:{known_at}", data_as_of=as_of,
+            known_at=known_at, source_ref="llm.debate", signal_path=signal_path,
+            attempt_path=attempt_path)
+        return {"signals": len(written), "attempt": attempt["seq"]}
     return sink
 
 
@@ -236,6 +252,170 @@ def _parse_json(raw: str) -> Any:
     return json.loads(raw)
 
 
+# --- The run's account of itself -----------------------------------------------------------
+
+# The vendor behind each client name. "claude" (API) and "claude-cli" (subscription CLI) are
+# two clients of one vendor, so independence is judged on vendor and model, not on the name.
+CLIENT_VENDOR = {
+    "claude": "anthropic", "claude-cli": "anthropic", "openai": "openai",
+    "deepseek": "deepseek", "gemini": "google",
+}
+
+# Overall bound on one debate run, in seconds from the start of run_debate. Calls that would
+# start after it are skipped, a call in flight when it passes is abandoned, and both are
+# recorded as failures. TETRA_DEBATE_DEADLINE_SECONDS overrides it; 0 or less turns it off.
+# Abandoning cancels the awaiting task only: a client that runs its request in a worker thread
+# or a subprocess (Gemini, the Claude CLI) lets that request run on until the client's own
+# timeout, so the per-request timeouts in llm.clients stay the bound on the work itself.
+DEFAULT_DEBATE_DEADLINE_SECONDS = 1500.0
+DEADLINE_ENV = "TETRA_DEBATE_DEADLINE_SECONDS"
+_MESSAGE_LIMIT = 300
+_CONFLICT_SIDES = ("macro", "micro", "crowd", "quant")
+
+
+class DebateDeadlineExceeded(Exception):
+    """The run's overall deadline passed before a model call started (``started`` False: the
+    call was skipped) or while it was in flight (``started`` True: it was abandoned)."""
+
+    def __init__(self, message: str, started: bool):
+        super().__init__(message)
+        self.started = started
+
+
+def _client_name(client: Any) -> str:
+    return getattr(client, "name", None) or type(client).__name__
+
+
+def _identity(client: Any) -> Dict[str, Any]:
+    """{client, provider, model}: the registry name, the vendor behind it, the configured model
+    (for the CLI client that is the alias passed to --model, e.g. "sonnet")."""
+    name = _client_name(client)
+    return {"client": name, "provider": CLIENT_VENDOR.get(name, name), "model": getattr(client, "model", None)}
+
+
+def _failure(round_name: str, role: Optional[str], client: Any, exc: BaseException) -> Dict[str, Any]:
+    return {
+        "round": round_name,
+        "role": role,
+        "client": _client_name(client) if client is not None else None,
+        "error_class": type(exc).__name__,
+        "message": str(exc)[:_MESSAGE_LIMIT],
+    }
+
+
+def _resolve_deadline_seconds(explicit: Optional[float]) -> Optional[float]:
+    """Seconds allowed for one run, or None for no bound: the argument, else the environment
+    variable, else the default."""
+    value: Optional[float] = explicit
+    if value is None:
+        raw = os.environ.get(DEADLINE_ENV, "").strip()
+        if raw:
+            try:
+                value = float(raw)
+            except ValueError:
+                logger.warning(f"{DEADLINE_ENV}={raw!r} is not a number; using {DEFAULT_DEBATE_DEADLINE_SECONDS:g}s")
+        if value is None:
+            value = DEFAULT_DEBATE_DEADLINE_SECONDS
+    return float(value) if value > 0 else None
+
+
+async def _call(client: Any, prompt: str, *, system: str, temperature: float,
+                deadline: Optional[float]) -> str:
+    """One model call under the run's deadline (a ``time.monotonic()`` value, or None)."""
+    if deadline is None:
+        return await client.generate(prompt, system=system, temperature=temperature)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise DebateDeadlineExceeded("debate deadline passed before this call started; call skipped", started=False)
+    try:
+        return await asyncio.wait_for(
+            client.generate(prompt, system=system, temperature=temperature), timeout=remaining)
+    except asyncio.TimeoutError:
+        if time.monotonic() < deadline:
+            raise  # the client's own timeout, not the run's deadline
+        raise DebateDeadlineExceeded("debate deadline passed during this call; call abandoned", started=True) from None
+
+
+def _attribution(assigned: Dict[str, Any], synthesis_chain: List[Any],
+                 trace: Dict[str, Any]) -> Dict[str, Any]:
+    """Who produced what: one identity per analyst role, and for the synthesis the client whose
+    reply was accepted (None when every provider failed) with each provider tried, in order."""
+    return {
+        "roles": {role: _identity(client) for role, client in assigned.items()},
+        "synthesis": {
+            "synthesized_by": trace.get("synthesized_by"),
+            "chain": [_client_name(c) for c in synthesis_chain],
+            "attempts": trace.get("attempts", []),
+        },
+    }
+
+
+def _independence(attribution: Dict[str, Any]) -> Dict[str, Any]:
+    """Deterministic summary of how independent the analysts were. A value shared by two or
+    more roles is listed under ``shared``; an unknown model (None) is never counted as shared."""
+    roles = attribution["roles"]
+
+    def by(key: str) -> Dict[str, List[str]]:
+        groups: Dict[str, List[str]] = {}
+        for role, ident in roles.items():
+            if ident.get(key) is not None:
+                groups.setdefault(ident[key], []).append(role)
+        return groups
+
+    def distinct(groups: Dict[str, List[str]]) -> int:
+        return len(groups) + (len(roles) - sum(len(v) for v in groups.values()))
+
+    grouped = {key: by(key) for key in ("client", "provider", "model")}
+    synthesizer = attribution["synthesis"]["synthesized_by"]
+
+    def shares(key: str) -> List[str]:
+        if not synthesizer or synthesizer.get(key) is None:
+            return []
+        return [role for role, ident in roles.items() if ident.get(key) == synthesizer[key]]
+
+    return {
+        "analysts": len(roles),
+        "distinct_clients": distinct(grouped["client"]),
+        "distinct_providers": distinct(grouped["provider"]),
+        "distinct_models": distinct(grouped["model"]),
+        "shared": {key: {value: sorted(rs) for value, rs in groups.items() if len(rs) > 1}
+                   for key, groups in grouped.items()},
+        "analysts_fully_independent": distinct(grouped["provider"]) == len(roles)
+                                      and distinct(grouped["model"]) == len(roles),
+        "synthesizer": {
+            "client": synthesizer["client"] if synthesizer else None,
+            "shares_client_with": shares("client"),
+            "shares_provider_with": shares("provider"),
+            "shares_model_with": shares("model"),
+        },
+    }
+
+
+def _conflict_rulings(synthesis: Dict[str, Any]) -> Dict[str, Any]:
+    """Per key_conflicts item, whether the synthesis ruled: ``sided_with`` names an analyst or
+    the quant models and ``ruling`` gives a reason. Reported, never a reason to fail the run."""
+    items = []
+    conflicts = synthesis.get("key_conflicts") or []
+    for i, conflict in enumerate(conflicts if isinstance(conflicts, list) else []):
+        conflict = conflict if isinstance(conflict, dict) else {}
+        side = str(conflict.get("sided_with") or "").strip().lower()
+        reason = conflict.get("ruling")
+        ruled = side in _CONFLICT_SIDES and isinstance(reason, str) and bool(reason.strip())
+        items.append({"index": i, "topic": str(conflict.get("topic") or "")[:120],
+                      "sided_with": side or None, "ruled": ruled})
+    return {"conflicts": len(items), "ruled": sum(i["ruled"] for i in items),
+            "unruled": sum(not i["ruled"] for i in items), "items": items}
+
+
+def _debate_status(failures: List[Dict[str, Any]], roles: List[str], synthesized: bool) -> str:
+    """failed: no synthesis was produced, or no analyst produced a round-1 view.
+    degraded: a synthesis exists but something failed on the way. success: nothing failed."""
+    round1_failed = {f["role"] for f in failures if f["round"] == "round1"}
+    if not synthesized or round1_failed >= set(roles):
+        return "failed"
+    return "degraded" if failures else "success"
+
+
 # --- Rounds --------------------------------------------------------------------------------
 
 
@@ -243,9 +423,15 @@ async def _round1_initial_views(
     clients: Dict[str, Any],
     macro_data: Dict, micro_data: Dict, crowd_data: Dict,
     book: List[Dict], as_of: date,
-    track_record_ctx: str = "",
+    track_record_ctx: Union[str, Dict[str, str]] = "",
+    failures: Optional[List[Dict[str, Any]]] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Dict]:
-    """Round 1: each analyst gives independent views from its own slice only."""
+    """Round 1: each analyst gives independent views from its own slice only.
+
+    ``track_record_ctx`` is one text for every analyst or a {role: text} mapping (each analyst
+    then sees only its own). A failed analyst is appended to ``failures`` when a list is given.
+    """
     prompt_template = """DATE: {date}
 
 === YOUR DATA ===
@@ -287,17 +473,21 @@ RESPOND WITH JSON:
     }
 
     for role, client in clients.items():
+        role_track_record = (track_record_ctx.get(role, "") if isinstance(track_record_ctx, dict)
+                             else track_record_ctx)
         prompt = prompt_template.format(
             date=as_of.isoformat(),
             data=role_data[role],
             book=json.dumps(book, indent=2, default=str),
-            track_record=("\n" + track_record_ctx) if track_record_ctx else "",
+            track_record=("\n" + role_track_record) if role_track_record else "",
         )
         try:
-            raw = await client.generate(prompt, system=ANALYST_SYSTEM[role], temperature=0.4)
+            raw = await _call(client, prompt, system=ANALYST_SYSTEM[role], temperature=0.4, deadline=deadline)
             results[role] = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Round 1 failed for {role}: {e}")
+            if failures is not None:
+                failures.append(_failure("round1", role, client, e))
             results[role] = {"regime_view": f"analysis failed: {e}", "trades": [],
                              "portfolio_concern": "", "blind_spot": ""}
 
@@ -308,8 +498,14 @@ async def _round2_challenge(
     clients: Dict[str, Any],
     r1_results: Dict[str, Dict],
     as_of: date,
+    failures: Optional[List[Dict[str, Any]]] = None,
+    deadline: Optional[float] = None,
 ) -> Dict[str, Dict]:
-    """Round 2: each analyst sees the others' round-1 output and challenges it."""
+    """Round 2: each analyst sees the others' round-1 output and challenges it.
+
+    A failed challenge keeps the empty lists and carries an ``error`` marker, so the synthesis
+    (and a later reader) can tell "failed" from "had no objections".
+    """
     results = {}
 
     for role, client in clients.items():
@@ -353,12 +549,15 @@ RESPOND WITH JSON:
 }}"""
 
         try:
-            raw = await client.generate(prompt, system=ANALYST_SYSTEM[role], temperature=0.3)
+            raw = await _call(client, prompt, system=ANALYST_SYSTEM[role], temperature=0.3, deadline=deadline)
             results[role] = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Round 2 failed for {role}: {e}")
+            if failures is not None:
+                failures.append(_failure("round2", role, client, e))
             results[role] = {"agreements": [], "disagreements": [],
-                             "conviction_changes": [], "revised_top3": []}
+                             "conviction_changes": [], "revised_top3": [],
+                             "error": f"challenge failed: {str(e)[:_MESSAGE_LIMIT]}"}
 
     return results
 
@@ -443,11 +642,19 @@ async def _round3_synthesis(
     book: List[Dict],
     quant_signals: Dict[str, Any],
     as_of: date,
+    failures: Optional[List[Dict[str, Any]]] = None,
+    deadline: Optional[float] = None,
+    trace: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Round 3: the synthesizer reads the debate and the quant models and writes trade plans.
 
     ``synthesis_client`` is one client or a fallback list; each is tried in order until one
-    returns valid JSON. When all fail, a "synthesis failed" result names the last error."""
+    returns valid JSON. When all fail, a "synthesis failed" result names the last error.
+
+    ``trace`` (a dict, when given) receives ``synthesized_by`` (identity of the client whose
+    reply was accepted, or None) and ``attempts`` (each provider tried, in order, with its
+    outcome: ok / failed / skipped). Providers after the accepted one are not tried and not listed.
+    """
     prompt = f"""DATE: {as_of.isoformat()}
 
 You are the Chief Investment Officer reviewing a debate between three analysts.
@@ -539,6 +746,8 @@ RESPOND WITH JSON:
       "quant_says": "what the models indicate",
       "bull_case": "...",
       "bear_case": "...",
+      "sided_with": "macro" | "micro" | "crowd" | "quant" | "none",
+      "ruling": "which side you take and the evidence that breaks the tie; if 'none', what is missing",
       "resolution_data": "what data would resolve this"
     }}
   ],
@@ -556,16 +765,29 @@ RESPOND WITH JSON:
 
     candidates = synthesis_client if isinstance(synthesis_client, list) else [synthesis_client]
     last_err = None
+    attempts: List[Dict[str, Any]] = []
+    if trace is not None:
+        trace["synthesized_by"] = None
+        trace["attempts"] = attempts
     for client in candidates:
-        name = getattr(client, "name", type(client).__name__)
+        name = _client_name(client)
         try:
-            raw = await client.generate(prompt, system=SYNTHESIS_SYSTEM, temperature=0.2)
+            raw = await _call(client, prompt, system=SYNTHESIS_SYSTEM, temperature=0.2, deadline=deadline)
             parsed = _parse_json(raw)
             logger.info(f"Round 3 synthesis succeeded via {name}")
+            attempts.append({**_identity(client), "outcome": "ok", "error_class": None})
+            if trace is not None:
+                trace["synthesized_by"] = _identity(client)
             return parsed
         except Exception as e:
             last_err = e
             logger.warning(f"Round 3 synthesis via {name} failed: {e}; trying next provider")
+            attempts.append({**_identity(client),
+                             "outcome": "skipped" if isinstance(e, DebateDeadlineExceeded) and not e.started
+                             else "failed",
+                             "error_class": type(e).__name__})
+            if failures is not None:
+                failures.append(_failure("synthesis", "synthesizer", client, e))
             continue
     logger.error(f"Round 3 synthesis failed across all {len(candidates)} providers: {last_err}")
     return {
@@ -585,6 +807,8 @@ async def run_debate(
     as_of: Optional[date] = None,
     sink: Optional[DebateSink] = None,
     clock: Callable[[], datetime] = lambda: datetime.now(tz=UTC),
+    track_record: Optional[Union[str, Dict[str, str]]] = None,
+    deadline_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run the adversarial debate.
 
@@ -595,7 +819,18 @@ async def run_debate(
     Args:
         slices: where the role-partitioned data comes from.
         llm_clients: {name: client}, e.g. from llm.clients.create_clients().
-        sink: receives (as_of, payload, known_at); a sink failure is logged, never raised.
+        sink: receives (as_of, payload, known_at); a sink failure is never raised. It is logged
+            and reported in the returned ``recording`` and ``failures``.
+        track_record: opt-in text for round 1's track-record slot, one string for every
+            analyst or {role: text} (see signal_eval.score.track_record_blocks). Default None:
+            the slot stays empty and the prompts are unchanged. The payload records whether
+            one was supplied and its sha256.
+        deadline_seconds: overall bound on the run; None reads TETRA_DEBATE_DEADLINE_SECONDS,
+            then DEFAULT_DEBATE_DEADLINE_SECONDS; 0 or less means no bound.
+
+    The returned ``status`` is ``no_llm_clients``, or derived from what happened: ``failed``
+    (no synthesis, or no round-1 view at all), ``degraded`` (a synthesis exists but a call or
+    the sink failed), ``success`` (nothing failed).
     """
     if as_of is None:
         as_of = clock().date()
@@ -604,6 +839,9 @@ async def run_debate(
 
     if not llm_clients:
         return {"as_of": as_of.isoformat(), "status": "no_llm_clients"}
+
+    limit = _resolve_deadline_seconds(deadline_seconds)
+    deadline = time.monotonic() + limit if limit is not None else None
 
     available = list(llm_clients.keys())
     logger.info(f"Debate participants: {available}")
@@ -626,45 +864,94 @@ async def run_debate(
     except Exception as e:
         logger.warning(f"Quant signal fetch failed (non-critical): {e}")
 
-    track_record_ctx = ""
+    # The slot is filled only when the caller passes scored history (off by default).
+    track_record_ctx = track_record or ""
+    failures: List[Dict[str, Any]] = []
 
     logger.info("Debate Round 1: Initial views")
     r1 = await _round1_initial_views(assigned, macro_data, micro_data, crowd_data, book, as_of,
-                                     track_record_ctx=track_record_ctx)
+                                     track_record_ctx=track_record_ctx, failures=failures, deadline=deadline)
     r1_trades = sum(len(v.get("trades", [])) for v in r1.values())
     logger.info(f"Round 1 complete: {r1_trades} trades proposed")
 
     logger.info("Debate Round 2: Challenges")
-    r2 = await _round2_challenge(assigned, r1, as_of)
+    r2 = await _round2_challenge(assigned, r1, as_of, failures=failures, deadline=deadline)
 
     synthesis_chain = _synthesis_chain(llm_clients)
     logger.info(f"Debate Round 3: Synthesis chain = {[c.name for c in synthesis_chain]}")
-    synthesis = await _round3_synthesis(synthesis_chain, r1, r2, book, quant_signals, as_of)
+    trace: Dict[str, Any] = {}
+    synthesis = await _round3_synthesis(synthesis_chain, r1, r2, book, quant_signals, as_of,
+                                        failures=failures, deadline=deadline, trace=trace)
 
     all_stats = {name: client.get_stats() for name, client in llm_clients.items()}
-    payload = {"round1": r1, "round2": r2, "synthesis": synthesis, "llm_stats": all_stats}
 
+    # The run's account of itself: part of the payload and of the returned record.
+    attribution = _attribution(assigned, synthesis_chain, trace)
+    status = _debate_status(failures, list(assigned), trace.get("synthesized_by") is not None)
+    account = {
+        "status": status,
+        "failures": failures,
+        "attribution": attribution,
+        "independence": _independence(attribution),
+        "conflict_rulings": _conflict_rulings(synthesis),
+        "track_record": {
+            "supplied": bool(track_record),
+            "sha256": hashlib.sha256(json.dumps(track_record, sort_keys=True, ensure_ascii=False)
+                                     .encode("utf-8")).hexdigest() if track_record else None,
+        },
+        "deadline": {
+            "seconds": limit,
+            "exceeded": any(f["error_class"] == DebateDeadlineExceeded.__name__ for f in failures),
+        },
+    }
+    payload = {"round1": r1, "round2": r2, "synthesis": synthesis, "llm_stats": all_stats, **account}
+
+    # recorded: None when no sink is configured, True when the sink returned, False when it raised.
+    recording: Dict[str, Any] = {"recorded": None, "signals": None, "attempt": None, "error": None}
     if sink is not None:
         try:
-            sink(as_of, payload, clock().isoformat())
+            wrote = sink(as_of, payload, clock().isoformat())
+            recording["recorded"] = True
+            if isinstance(wrote, dict):
+                recording["signals"], recording["attempt"] = wrote.get("signals"), wrote.get("attempt")
         except Exception as e:  # noqa: BLE001 - recording never fails the debate
             logger.warning(f"debate sink failed: {e}")
+            recording.update(recorded=False, error=f"{type(e).__name__}: {str(e)[:_MESSAGE_LIMIT]}")
+            # The payload was built (and handed to the sink) before the write and keeps the
+            # debate's own status; the returned record also counts the lost write.
+            failures = failures + [{"round": "recording", "role": None, "client": None,
+                                    "error_class": type(e).__name__, "message": recording["error"]}]
+            if status == "success":
+                status = "degraded"
 
     trade_plans = synthesis.get("trade_plans", [])
     # Older synthesis format
     if not trade_plans:
         trade_plans = synthesis.get("consensus_trades", []) + synthesis.get("contrarian_trades", [])
 
-    logger.info(
-        f"Debate complete: {len(trade_plans)} trade plans, "
-        f"{len(synthesis.get('portfolio_actions', []))} portfolio actions"
+    level = {"success": logging.INFO, "degraded": logging.WARNING}.get(status, logging.ERROR)
+    logger.log(
+        level,
+        f"Debate {status}: {len(trade_plans)} trade plans, "
+        f"{len(synthesis.get('portfolio_actions', []))} portfolio actions, {len(failures)} failures"
     )
 
+    synthesized_by = attribution["synthesis"]["synthesized_by"]
     return {
         "as_of": as_of.isoformat(),
-        "status": "success",
+        "status": status,
+        "failures": failures,
         "participants": [c.name for c in assigned.values()],
+        # the fallback chain in order; who actually wrote the synthesis is ``synthesized_by``
         "synthesizer": ",".join(c.name for c in synthesis_chain),
+        "synthesized_by": synthesized_by["client"] if synthesized_by else None,
+        "attribution": attribution,
+        "independence": account["independence"],
+        "conflict_rulings": account["conflict_rulings"],
+        "unruled_conflicts": account["conflict_rulings"]["unruled"],
+        "track_record": account["track_record"],
+        "deadline": account["deadline"],
+        "recording": recording,
         "round1_trades": r1_trades,
         "trade_plans": len(trade_plans),
         "portfolio_actions": len(synthesis.get("portfolio_actions", [])),
