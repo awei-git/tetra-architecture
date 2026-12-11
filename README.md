@@ -89,6 +89,31 @@ pytest
 | Web console behind Cloudflare Access | Application-side verification implemented; facade not deployed |
 | Rust domain core | Implemented as a standalone crate with tests; not wired in |
 
+## Read as an agentic system
+
+[SATE.C](https://github.com/awei-git/sate.c) is a framework for agentic systems: one lifecycle (Create, Act, Eval, Improve, Adopt change), four supports around it (Human, toolUse, Runtime, Memory), and rules for agents in contact. Tetra written as a SATE.C project file is in that repository at [`samples/projects/tetra/`](https://github.com/awei-git/sate.c/tree/main/samples/projects/tetra), with every value cited to a file and line in this one.
+
+| In this repository | In the framework |
+|---|---|
+| Three analysts and a synthesizer ([`llm/debate.py`](llm/debate.py)) | Four agents in the simplest shape: each is bound to a persona and one slice of the data, makes one model call per round and is given no tools. The analysts are Workers; the synthesizer does the collecting and combining half of an Orchestrator, while the plan and the assignment are fixed in code |
+| Split data, and a different provider per role where enough are present | Collision: agents set against each other so that their errors do not line up |
+| Signal ledger and outcome scoring ([`signal_eval/`](signal_eval/)) | Eval of real effects, separated from the agents that produced the calls |
+| Pre-registration gate ([`prereg/`](prereg/)) | The fence: the definition of better is fixed before results exist, and no producer can change it |
+| Point-in-time store, hash chains, git anchor | Memory with one read rule, and status claims tied to evidence that can be recomputed |
+| The stage runner's `measure`, the paper driver's checks, the anchor's re-check | Read-back after a write |
+| Timers, stage and unit timeouts | Runtime: scheduling and recovery |
+| A receipt per run | The evidence half of an Output |
+
+What the reading leaves open, each a field in the project file:
+
+- There is no Improve step in this extract. Scored history does not yet come back to the analysts; the round-1 prompt has the slot and the run passes it empty.
+- The debate payload handed to the ledger names the clients and their models, not which client played which role or which provider wrote the synthesis.
+- A debate in which every model call failed still returns `success`.
+- Two of the five model clients set a timeout of their own.
+- No field flags a run in which the roles share one model.
+
+The coding agents that build and operate the platform, and the dispatch, review and release rules they work under, are described in [mira-architecture](https://github.com/awei-git/mira-architecture).
+
 ## Not included
 
 Portfolio and account code, tax logic, private data, prompts, the agent integration, the phone app, and the history of the private repository.
